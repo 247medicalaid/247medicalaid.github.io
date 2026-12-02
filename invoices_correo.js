@@ -32,23 +32,32 @@ function icFechaCorta(iso){ const d=new Date(iso); const M=['ene','feb','mar','a
 function icMoney(n){ return '$'+Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}); }
 
 /* ── Los invoices de un cliente: pendientes y vencidos ───────────────────── */
+// Vencimiento cuando el invoice no lo tiene guardado: el 16 del mes siguiente
+// (la Nómina lo emite a comienzos del mes siguiente y da 15 días). El PDF adjunto usa esa misma fecha.
+function icDueDefecto(mk){ const [a,m] = normMkid(mk).split('-').map(Number); const y = m === 12 ? a+1 : a, mm = m === 12 ? 1 : m+1; return `${y}-${String(mm).padStart(2,'0')}-16`; }
+let _icCache = null;
 // Recorre los invoices guardados (cerrados). Un invoice «dado por perdido» no cuenta.
+// Monto como en la tabla de Invoices (buildInvData: el congelado al cerrar o el calculado).
 function icInvoicesCerrados(){
+  if(_icCache && Date.now() - _icCache.t < 3000) return _icCache.v;
   const store = loadInvOv() || {}, out = [];
   Object.keys(store).forEach(key => {
     const ov = store[key];
     if(!ov || ov.cerrado !== true || ov.noPago === true || key.indexOf('|') < 0) return;
     const mk = key.split('|')[0], invKey = key.split('|').slice(1).join('|');
-    const monto = Number(ov.monto) || 0; if(monto <= 0) return;
+    let data = null; try{ data = buildInvData(mk, invKey, ov._tipo || 'dr', null); }catch(e){}
+    const monto = data ? Number(data.monto) || 0 : Number(ov.monto) || 0; if(monto <= 0) return;
     let est; try{ est = estadoPagoCliente(ov, monto); }catch(e){ return; }
-    const due = ov.duedate || '';
+    const due = ov.duedate || icDueDefecto(mk);
     const dias = due ? icDiasEntre(due, icHoy()) : 0;
     out.push({ key, mk, invKey, tipo: ov._tipo || 'dr', num: ov.invnum || '', monto, saldo: est.saldo, completo: est.completo,
-               parcial: est.parcial, due, vencido: !est.completo && !!due && dias > 0, diasVencido: Math.max(0, dias),
+               parcial: est.parcial, due, dueGuardado: !!ov.duedate, vencido: !est.completo && !!due && dias > 0, diasVencido: Math.max(0, dias),
                plantilla: ov.plantilla || (typeof plantillaPorDefecto === 'function' ? plantillaPorDefecto(invKey) : '247'),
                envios: Array.isArray(ov.envios) ? ov.envios : [] });
   });
-  return out.sort((a,b) => a.mk < b.mk ? -1 : a.mk > b.mk ? 1 : 0);
+  out.sort((a,b) => a.mk < b.mk ? -1 : a.mk > b.mk ? 1 : 0);
+  _icCache = { t: Date.now(), v: out };
+  return out;
 }
 function icPendientesDe(invKey){ return icInvoicesCerrados().filter(i => i.invKey === invKey && !i.completo); }
 function icVencidosDe(invKey){ return icPendientesDe(invKey).filter(i => i.vencido); }
@@ -129,7 +138,12 @@ async function icLibs(){
   if(!(window.jspdf && window.jspdf.jsPDF)) await icCargarScript('./vendor/jspdf.umd.min.js');
 }
 async function icPdfDe(item){
-  const html = generarPDFCuenta(item.mk, item.invKey, item.tipo, undefined, 'html');
+  // Si el invoice no tiene vencimiento guardado, el PDF lleva el mismo que dice el correo.
+  let html; const orig = getOv;
+  try{
+    if(!item.dueGuardado) getOv = function(m, n){ const o = orig(m, n); return (normMkid(m) === normMkid(item.mk) && n === item.invKey && o && !o.duedate) ? { ...o, duedate: item.due } : o; };
+    html = generarPDFCuenta(item.mk, item.invKey, item.tipo, undefined, 'html');
+  } finally { getOv = orig; }
   if(typeof html !== 'string') throw new Error('No se pudo armar el invoice ' + (item.num||''));
   await icLibs();
   const fr = document.createElement('iframe');
@@ -363,6 +377,7 @@ async function icEnviar(){
   }
 }
 function icAnotarEnvio(items, via){
+  _icCache = null;
   const s = _ic, ahora = new Date().toISOString();
   const reg = { ts: ahora, tipo: s.tipo, via, para: s.to.slice(), cc: s.cc.slice(), bcc: s.bcc.slice(), principal: s.fila.key, incluye: items.map(i => i.key),
                 asunto: (document.getElementById('ic-asunto')||{}).value || '' };
