@@ -11,9 +11,10 @@
    Los mensajes al cliente van en inglés; la interfaz, en español como el resto.
    ══════════════════════════════════════════════════════════════════════════ */
 const IC_CONTACTOS = '__contactos__';
+const IC_LOGO = './vendor/logo-firma.png';
 const IC_MES_EN = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 const IC_FIRMA = {
-  '247':   { empresa:'24/7 Medical Aid', firma:['Carlos Tobon','24/7 Medical Aid – Call Center','(689) 339-4029'] },
+  '247':   { empresa:'24/7 Medical Aid', firma:['Carlos Tobon','24/7 Medical Aid – Call Center','(689) 339-4029'], logo:true },
   'sigma': { empresa:'Sigma Staffing Solutions', firma:['Carlos Tobon','Sigma Staffing Solutions'] },
 };
 const IC_TIPOS = {
@@ -90,7 +91,10 @@ ${items.map(i => `<tr><td ${td}>${escH(i.num||'—')}</td><td ${td}>${icMesEn(i.
 function icArmarTexto(tipo, p){
   // p: { principal (fila del invoice), items (los que van), saludo, empresa, firma[] }
   const g = `<p>Hello${p.saludo ? ' ' + escH(p.saludo) : ''},</p>`;
-  const fin = `<p>Thank you,<br>${p.firma.map(escH).join('<br>')}</p>`;
+  // La firma de 24/7 lleva el logo del call center (va dentro del correo, no como enlace).
+  const fin = p.logo
+    ? `<p>Thank you,<br>${escH(p.firma[0])}</p><p><img src="${IC_LOGO}" alt="24/7 Medical Aid – Call Center" width="280" height="40" style="display:block;border:0;width:280px;height:40px"></p><p style="color:#555;font-size:13px">${p.firma.slice(1).map(escH).join('<br>')}<br>www.247medical-aid.com</p>`
+    : `<p>Thank you,<br>${p.firma.map(escH).join('<br>')}</p>`;
   const total = p.items.reduce((s,i) => s + i.saldo, 0);
   const nums = p.items.map(i => i.num).filter(Boolean);
   const pr = p.principal;
@@ -201,7 +205,7 @@ function icItemsDelTipo(){
 function icRearmarTexto(){
   const s = _ic, items = icItemsDelTipo();
   const f = IC_FIRMA[s.sigma ? 'sigma' : '247'];
-  const t = icArmarTexto(s.tipo, { principal: s.fila, items, saludo: s.saludo, empresa: f.empresa, firma: f.firma });
+  const t = icArmarTexto(s.tipo, { principal: s.fila, items, saludo: s.saludo, empresa: f.empresa, firma: f.firma, logo: !!f.logo });
   document.getElementById('ic-asunto').value = t.asunto;
   document.getElementById('ic-cuerpo').innerHTML = t.html;
   s.editado = false; icPintarAdjuntos();
@@ -361,11 +365,17 @@ async function icEnviar(){
     const tok = ses && ses.data && ses.data.session && ses.data.session.access_token;
     if(!tok) throw new Error('La sesión venció. Recarga la página y vuelve a entrar.');
     const el = document.getElementById('ic-cuerpo');
-    const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#1A1A1A">${el.innerHTML}</div>`;
+    let cuerpo = el.innerHTML, inline = [];
+    if(cuerpo.includes(IC_LOGO)){   // el logo viaja dentro del correo (Content-ID), así se ve aunque bloqueen imágenes externas
+      const b = await (await fetch(IC_LOGO, { cache: 'force-cache' })).blob();
+      const b64 = await new Promise((ok, mal) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = mal; r.readAsDataURL(b); });
+      cuerpo = cuerpo.split(IC_LOGO).join('cid:logo247'); inline = [{ cid: 'logo247', tipo: 'image/png', b64 }];
+    }
+    const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#1A1A1A">${cuerpo}</div>`;
     const r = await fetch(window.SB_URL + '/functions/v1/nomina-correo', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok, 'apikey': window.SB_KEY },
       body: JSON.stringify({ accion: 'enviar', to: s.to, cc: s.cc, bcc: s.bcc, asunto, html, texto: icTextoPlano(el),
-        adjuntos: items.map(it => ({ nombre: icNombrePdf(it), b64: s.pdfs[it.key].b64 })) }) });
+        adjuntos: items.map(it => ({ nombre: icNombrePdf(it), b64: s.pdfs[it.key].b64 })), inline }) });
     let j = {}; try{ j = await r.json(); }catch(e){}
     if(!r.ok || !j.ok) throw new Error(j.error || ('Error ' + r.status));
     icAnotarEnvio(items, 'correo');
