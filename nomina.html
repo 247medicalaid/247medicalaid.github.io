@@ -9246,9 +9246,8 @@ function cerrarInvoice(mkid, nombre){
   // even if the master rate is edited later.
   const _curOv    = getOv(mkid, nombre);
   const _invKey   = normalizeAccountName(nombre);
-  const _tarifaSnap = _curOv.tarifa !== undefined && _curOv.tarifa !== null
-    ? _curOv.tarifa
-    : (INVOICE_RATES[_invKey] || 0);
+  // La misma tarifa con la que se calcula el total (también la de la cuenta).
+  const _tarifaSnap = getEffectiveTarifa(_invKey, _curOv);
   // Y la tarifa de cada agente que entra en este invoice. Sin esto, subirle la
   // tarifa a un agente cambiaria lo que dicen los invoices ya enviados.
   let _tarifasAg = null;
@@ -14948,6 +14947,7 @@ document.querySelectorAll('.brandmark').forEach(function(bm){
 .ic-x{border:0;background:transparent;font-size:18px;cursor:pointer;color:var(--text3,#6B7280);padding:2px 6px;border-radius:6px}
 .ic-x:hover{background:var(--surface2,#F3F4F6)}
 .ic-cuerpo{padding:16px 20px;overflow:auto;display:flex;flex-direction:column;gap:14px}
+.ic-cuerpo>*{flex-shrink:0}   /* que nada se encoja: la ventana se desplaza */
 .ic-tipos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .ic-tipo{border:1.5px solid var(--border,#D1D5DB);background:var(--surface,#fff);border-radius:10px;padding:9px 12px;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:2px;color:inherit;font:inherit}
 .ic-tipo span{font-size:12px;color:var(--text3,#6B7280)}
@@ -14999,6 +14999,6 @@ document.querySelectorAll('.brandmark').forEach(function(bm){
 .ic-h{font-size:12.5px;padding:3px 0}
 @media (max-width:700px){.ic-tipos{grid-template-columns:1fr}.ic-contactos{margin-left:0}.ic-fila{flex-wrap:wrap}.ic-fila>label{width:auto}}
 </style>
-<script src="./invoices_correo.js?v=3"></script>
+<script src="./invoices_correo.js?v=4"></script>
 </body>
 </html>

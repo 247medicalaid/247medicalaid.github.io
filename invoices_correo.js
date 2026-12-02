@@ -79,13 +79,30 @@ function icGuardarContactos(invKey, lista){
 const IC_EMAIL_OK = /^[^@\s<>,;"]+@[^@\s<>,;"]+\.[A-Za-z]{2,}$/;
 
 /* ── Textos del correo (inglés) ──────────────────────────────────────────── */
-function icTablaHTML(items, conDias){
+// Tabla de invoices. o.modo: 'estado' (columna Status; o.nuevo = key del invoice del mes) o 'dias' (Days past due).
+// o.total: texto de la fila de total al final (suma de los saldos).
+function icEstadoEn(i, nuevo){
+  if(i.key === nuevo) return 'New invoice';
+  if(i.vencido) return `Past due · ${i.diasVencido} day${i.diasVencido === 1 ? '' : 's'}`;
+  if(i.parcial) return 'Partially paid';
+  return 'Open';
+}
+function icTablaHTML(items, o){
+  o = o || {};
   const th = 'style="text-align:left;padding:6px 10px;border-bottom:1px solid #D9D9D9;font-size:12px;color:#555"';
+  const thr = 'style="text-align:right;padding:6px 10px;border-bottom:1px solid #D9D9D9;font-size:12px;color:#555"';
   const td = 'style="padding:6px 10px;border-bottom:1px solid #EEE;font-size:13px"';
   const tdr = 'style="padding:6px 10px;border-bottom:1px solid #EEE;font-size:13px;text-align:right"';
-  return `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:8px 0 6px;min-width:420px">
-<tr><th ${th}>Invoice</th><th ${th}>Period</th><th ${th}>Due date</th>${conDias?`<th ${th}>Days past due</th>`:''}<th style="text-align:right;padding:6px 10px;border-bottom:1px solid #D9D9D9;font-size:12px;color:#555">Balance</th></tr>
-${items.map(i => `<tr><td ${td}>${escH(i.num||'—')}</td><td ${td}>${icMesEn(i.mk)}</td><td ${td}>${icFechaEn(i.due)}</td>${conDias?`<td ${td}>${i.diasVencido}</td>`:''}<td ${tdr}>${icMoney(i.saldo)}</td></tr>`).join('')}
+  const tdv = 'style="padding:6px 10px;border-bottom:1px solid #EEE;font-size:13px;color:#B91C1C;font-weight:bold"';
+  const tt = 'style="padding:8px 10px;border-top:2px solid #1A1A1A;font-size:13px;font-weight:bold"';
+  const ttr = 'style="padding:8px 10px;border-top:2px solid #1A1A1A;font-size:13px;font-weight:bold;text-align:right"';
+  const extra = o.modo === 'estado' ? 'Status' : o.modo === 'dias' ? 'Days past due' : '';
+  const celda = i => o.modo === 'estado' ? `<td ${i.vencido && i.key !== o.nuevo ? tdv : td}>${icEstadoEn(i, o.nuevo)}</td>` : o.modo === 'dias' ? `<td ${td}>${i.diasVencido}</td>` : '';
+  const total = items.reduce((s,i) => s + i.saldo, 0), cols = extra ? 4 : 3;
+  return `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:8px 0 6px;min-width:460px">
+<tr><th ${th}>Invoice</th><th ${th}>Period</th><th ${th}>Due date</th>${extra?`<th ${th}>${extra}</th>`:''}<th ${thr}>Balance</th></tr>
+${items.map(i => `<tr><td ${td}>${escH(i.num||'—')}</td><td ${td}>${icMesEn(i.mk)}</td><td ${td}>${icFechaEn(i.due)}</td>${celda(i)}<td ${tdr}>${icMoney(i.saldo)}</td></tr>`).join('')}
+${o.total ? `<tr><td ${tt}>${escH(o.total)}</td>${Array.from({length: cols - 1}, () => `<td ${tt}></td>`).join('')}<td ${ttr}>${icMoney(total)}</td></tr>` : ''}
 </table>`;
 }
 function icArmarTexto(tipo, p){
@@ -106,12 +123,14 @@ function icArmarTexto(tipo, p){
   }
   if(tipo === 'pendientes'){
     const otros = p.items.filter(i => i.key !== pr.key);
+    const todos = p.items.slice().sort((a,b) => a.mk < b.mk ? -1 : a.mk > b.mk ? 1 : 0);
+    const uno = otros.length === 1, nOtros = otros.map(i => i.num).filter(Boolean);
+    const lista = nOtros.length <= 1 ? nOtros.join('') : nOtros.slice(0,-1).join(', ') + ' and ' + nOtros[nOtros.length-1];
     return { asunto: `Invoice ${pr.num} – ${icMesEn(pr.mk)} and outstanding balance – ${p.empresa}`,
-      html: g + `<p>Please find attached invoice <b>${escH(pr.num)}</b> for ${icMesEn(pr.mk)} services (${icMoney(pr.saldo)}, due ${icFechaEn(pr.due)}).</p>
-<p>Our records also show ${otros.length === 1 ? 'the following invoice' : 'the following invoices'} with an open balance:</p>
-${icTablaHTML(otros, false)}
-<p>Total outstanding, including this month: <b>${icMoney(total)}</b></p>
-<p>Copies of all these invoices are attached. If any of these payments is already on its way, please let us know so we can update our records.</p>` + fin };
+      html: g + `<p>Please find attached invoice <b>${escH(pr.num)}</b> for ${icMesEn(pr.mk)} services.</p>
+<p>Our records also show ${uno ? 'an unpaid balance from a previous invoice' : 'unpaid balances from previous invoices'}. <b>The total amount due on your account is ${icMoney(total)}:</b></p>
+${icTablaHTML(todos, { modo: 'estado', nuevo: pr.key, total: 'Total due' })}
+<p>Copies of ${p.items.length === 2 ? 'both invoices' : 'all these invoices'} are attached. If the payment for ${escH(lista)} is already on its way, please let us know so we can update our records.</p>` + fin };
   }
   // recordatorio
   const maxDias = Math.max(0, ...p.items.map(i => i.diasVencido));
@@ -120,8 +139,7 @@ ${icTablaHTML(otros, false)}
     html: g + (firme
       ? `<p>We have not yet received payment for the ${uno ? 'invoice below, which is' : 'invoices below, which are'} now more than 30 days past due:</p>`
       : `<p>This is a friendly reminder that the following ${uno ? 'invoice is' : 'invoices are'} past due:</p>`)
-    + icTablaHTML(p.items, true)
-    + `<p>Total past due: <b>${icMoney(total)}</b></p>`
+    + icTablaHTML(p.items, { modo: 'dias', total: 'Total past due' })
     + (firme
       ? `<p>Please arrange payment at your earliest convenience, or contact us if there is anything we should know about this balance.</p>`
       : `<p>If payment has already been sent, please disregard this message and let us know so we can update our records.</p>`)
