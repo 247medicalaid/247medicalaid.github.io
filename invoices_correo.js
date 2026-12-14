@@ -80,10 +80,11 @@ const IC_EMAIL_OK = /^[^@\s<>,;"]+@[^@\s<>,;"]+\.[A-Za-z]{2,}$/;
 
 /* ── Textos del correo (inglés) ──────────────────────────────────────────── */
 // Tabla de invoices. o.modo: 'estado' (columna Status; o.nuevo = key del invoice del mes) o 'dias' (Days past due).
-// o.total: texto de la fila de total al final (suma de los saldos).
-function icEstadoEn(i, nuevo){
+// o.total: texto de la fila de total al final (suma de los saldos). o.vence: en 'estado', el que no está vencido dice «Due <fecha>».
+function icEstadoEn(i, nuevo, vence){
   if(i.key === nuevo) return 'New invoice';
   if(i.vencido) return `Past due · ${i.diasVencido} day${i.diasVencido === 1 ? '' : 's'}`;
+  if(vence) return `Due ${icFechaEn(i.due)}`;   // recordatorio: el que aún no vence muestra su fecha
   if(i.parcial) return 'Partially paid';
   return 'Open';
 }
@@ -97,7 +98,7 @@ function icTablaHTML(items, o){
   const tt = 'style="padding:8px 10px;border-top:2px solid #1A1A1A;font-size:13px;font-weight:bold"';
   const ttr = 'style="padding:8px 10px;border-top:2px solid #1A1A1A;font-size:13px;font-weight:bold;text-align:right"';
   const extra = o.modo === 'estado' ? 'Status' : o.modo === 'dias' ? 'Days past due' : '';
-  const celda = i => o.modo === 'estado' ? `<td ${i.vencido && i.key !== o.nuevo ? tdv : td}>${icEstadoEn(i, o.nuevo)}</td>` : o.modo === 'dias' ? `<td ${td}>${i.diasVencido}</td>` : '';
+  const celda = i => o.modo === 'estado' ? `<td ${i.vencido && i.key !== o.nuevo ? tdv : td}>${icEstadoEn(i, o.nuevo, o.vence)}</td>` : o.modo === 'dias' ? `<td ${td}>${i.diasVencido}</td>` : '';
   const total = items.reduce((s,i) => s + i.saldo, 0), cols = extra ? 4 : 3;
   return `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:8px 0 6px;min-width:460px">
 <tr><th ${th}>Invoice</th><th ${th}>Period</th><th ${th}>Due date</th>${extra?`<th ${th}>${extra}</th>`:''}<th ${thr}>Balance</th></tr>
@@ -132,18 +133,34 @@ function icArmarTexto(tipo, p){
 ${icTablaHTML(todos, { modo: 'estado', nuevo: pr.key, total: 'Total due' })}
 <p>Copies of ${p.items.length === 2 ? 'both invoices' : 'all these invoices'} are attached. If the payment for ${escH(lista)} is already on its way, please let us know so we can update our records.</p>` + fin };
   }
-  // recordatorio
-  const maxDias = Math.max(0, ...p.items.map(i => i.diasVencido));
-  const firme = maxDias > 30, uno = p.items.length === 1;
-  return { asunto: `${firme ? 'Past due notice' : 'Payment reminder'} – ${uno ? 'Invoice ' + nums[0] : 'Invoices ' + nums.join(', ')} – ${p.empresa}`,
-    html: g + (firme
-      ? `<p>We have not yet received payment for the ${uno ? 'invoice below, which is' : 'invoices below, which are'} now more than 30 days past due:</p>`
-      : `<p>This is a friendly reminder that the following ${uno ? 'invoice is' : 'invoices are'} past due:</p>`)
-    + icTablaHTML(p.items, { modo: 'dias', total: 'Total past due' })
+  // recordatorio (diseño aprobado por Carlos el 14 dic 2026, 16:13): una sola opción; el texto
+  // depende de si hay algo vencido. Ninguno vencido → «está por vencer»; alguno vencido → «venció».
+  const uno = p.items.length === 1, ad = `<p>${uno ? 'A copy of the invoice is' : 'Copies of the invoices are'} attached.</p>`;
+  const venc = p.items.filter(i => i.vencido);
+  if(!venc.length){
+    return { asunto: `Payment reminder – ${uno ? 'Invoice ' + nums[0] + ' is due on ' + icFechaEn(p.items[0].due) : 'Invoices ' + nums.join(', ') + ' are due soon'} – ${p.empresa}`,
+      html: g + (uno
+        ? `<p>This is a friendly reminder that the invoice below is due on <b>${icFechaEn(p.items[0].due)}</b>:</p>`
+        : `<p>This is a friendly reminder that the invoices below are due soon:</p>`)
+      + icTablaHTML(p.items, { total: 'Total due' })
+      + `<p>If you've already sent the payment, thank you, and please disregard this message.</p>` + ad + fin };
+  }
+  const maxDias = Math.max(0, ...venc.map(i => i.diasVencido));
+  const firme = maxDias > 30, mixto = venc.length < p.items.length, vuno = venc.length === 1;
+  const nv = mixto ? nums : venc.map(i => i.num).filter(Boolean);
+  return { asunto: `${firme ? 'Past due notice' : 'Payment reminder'} – ${nv.length === 1 ? 'Invoice ' + nv[0] : 'Invoices ' + nv.join(', ')} – ${p.empresa}`,
+    html: g + (mixto
+      ? (firme
+        ? `<p>We have not yet received payment for ${vuno ? 'an invoice' : 'invoices'} on your account that ${vuno ? 'is' : 'are'} now more than 30 days past due. This is your open balance:</p>`
+        : `<p>This is a friendly reminder that your account has ${vuno ? 'a past due invoice' : 'past due invoices'}. This is your open balance:</p>`)
+      : (firme
+        ? `<p>We have not yet received payment for the ${uno ? 'invoice below, which is' : 'invoices below, which are'} now more than 30 days past due:</p>`
+        : `<p>This is a friendly reminder that the following ${uno ? 'invoice is' : 'invoices are'} past due:</p>`))
+    + (mixto ? icTablaHTML(p.items, { modo: 'estado', vence: true, total: 'Total due' }) : icTablaHTML(p.items, { modo: 'dias', total: 'Total past due' }))
     + (firme
       ? `<p>Please arrange payment at your earliest convenience, or contact us if there is anything we should know about this balance.</p>`
       : `<p>If payment has already been sent, please disregard this message and let us know so we can update our records.</p>`)
-    + `<p>${uno ? 'A copy of the invoice is' : 'Copies of the invoices are'} attached.</p>` + fin };
+    + ad + fin };
 }
 
 /* ── El PDF de un invoice, sin «Imprimir» ────────────────────────────────── */
@@ -209,16 +226,22 @@ function icAbrir(mk, invKey, tipoInicial){
   const contactos = icContactos(invKey).slice();
   const cliMail = (data && data.cliMail || '').split(/[,;\s]+/).filter(e => IC_EMAIL_OK.test(e));
   cliMail.forEach(e => { if(!contactos.some(c => c.email.toLowerCase() === e.toLowerCase())) contactos.unshift({ email: e, nombre: 'Correo de la cuenta' }); });
-  const tipo = tipoInicial && (tipoInicial !== 'recordatorio' || vencidos.length) ? tipoInicial : 'mes';
+  const tipo = tipoInicial && (tipoInicial !== 'recordatorio' || pendientes.length) ? tipoInicial : 'mes';
   _ic = { fila, invKey, mk: normMkid(mk), cliente: iv2DisplayName(invKey, fila.tipo), sigma, pendientes, vencidos, contactos,
           tipo, to: cliMail.slice(0,1), cc: [], bcc: [], saludo: (data && data.contact) || '', editado: false, pdfs: {}, enviando: false };
   icPintar(); icRearmarTexto(); icPrepararPdfs();
+}
+function icNotaRecordatorio(s){
+  const v = s.vencidos.length, pv = s.pendientes.length - v;
+  if(!s.pendientes.length) return 'nada pendiente';
+  const a = v ? `${v} vencido${v>1?'s':''}` : '', b = pv ? `${pv} por vencer` : '';
+  return [a, b].filter(Boolean).join(' · ');
 }
 function icItemsDelTipo(){
   const s = _ic; if(!s) return [];
   if(s.tipo === 'mes') return [s.fila];
   if(s.tipo === 'pendientes'){ const o = s.pendientes.filter(i => i.key !== s.fila.key); return [s.fila, ...o]; }
-  return s.vencidos;
+  return s.pendientes;   // recordatorio: todo lo que tiene saldo, vencido o por vencer
 }
 function icRearmarTexto(){
   const s = _ic, items = icItemsDelTipo();
@@ -236,7 +259,7 @@ function icPintar(){
   const tipos = [
     ['mes', IC_TIPOS.mes, '', true],
     ['pendientes', IC_TIPOS.pendientes, nOtros ? `+${nOtros} pendiente${nOtros>1?'s':''}` : 'no hay otros pendientes', nOtros > 0],
-    ['recordatorio', IC_TIPOS.recordatorio, s.vencidos.length ? `${s.vencidos.length} vencido${s.vencidos.length>1?'s':''}` : 'nada vencido', s.vencidos.length > 0],
+    ['recordatorio', IC_TIPOS.recordatorio, icNotaRecordatorio(s), s.pendientes.length > 0],
   ];
   ov.innerHTML = `<div class="ic-panel" role="dialog" aria-modal="true" aria-labelledby="ic-tit">
     <div class="ic-cab"><div><div class="ic-tit" id="ic-tit">✉ Email invoice · ${escH(s.cliente)}</div>
