@@ -3872,7 +3872,9 @@ function getResultadoOwn(c){
           })();
       // Los agentes del snapshot vienen por nombre: la tarifa propia se busca en
       // el agente vivo, y si no tiene, se usa la de la cuenta, como siempre.
-      const totalCobro = (snap.agentes || []).reduce((s, a) => {
+      // (31 dic 2026) Sin los que ya estan de baja: el snapshot los conserva con
+      // los dias que tenian, y sumarlos cobraba por alguien que ya no trabaja.
+      const totalCobro = (snap.agentes || []).filter(a => a.estadoQuincena !== 'inactive_perm').reduce((s, a) => {
         const dc = a.diasCobrar !== undefined ? a.diasCobrar : (a.dias === 0 ? 0 : snapQd);
         const viva = agentes.find(x => x.id === a.id)
                   || agentes.find(x => x.nombre === a.nombre);
