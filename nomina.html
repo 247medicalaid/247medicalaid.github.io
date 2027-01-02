@@ -9999,7 +9999,51 @@ function tarifaDeAgente(nombre, tarifaCuenta, congeladas){
   return tarifaCuenta;
 }
 
+// ── Desde diciembre de 2026: solo dias trabajados (Carlos, 2 ene 2027) ───────
+// Sin medias quincenas ni agentes de mes completo: cada agente cuesta
+//
+//     tarifa x dias trabajados / dias habiles del mes    (los del invoice)
+//
+// y el descuento por dias no trabajados es un descuento APARTE, que se resta
+// solo si Carlos escribe un numero. Los meses anteriores siguen con la formula
+// de antes, para no mover invoices que el cliente ya tiene.
+function invSoloDias(anio, mes){ return Number(anio) * 100 + Number(mes) >= 202612; }
+function calcInvCobroDias(data, descDias){
+  const tarifa  = Number(data.tarifa)  || 0;
+  const diasMes = Number(data.diasMes) || 0;
+  const tarAg   = nombre => tarifaDeAgente(nombre, tarifa, data.tarifasAgente || null);
+  const ags     = (data.agentes || []).filter(a => a.total > 0);
+  const porAgente = {}, mapa = {};
+  ags.forEach(a => {
+    const t = tarAg(a.nombre), dias = invR2(a.total);
+    const lleno = !(diasMes > 0) || Math.abs(dias - diasMes) < 0.005;
+    const imp = lleno ? invR2(t) : invR2(t * dias / diasMes);
+    porAgente[a.nombre] = imp;
+    const k = (lleno ? 'M' : dias) + '|' + t.toFixed(2);
+    if(!mapa[k]) mapa[k] = { lleno, dias, tarifa: t, importe: imp, descuento: invR2(t - imp), nombres: [] };
+    mapa[k].nombres.push(a.nombre);
+  });
+  const todos = Object.values(mapa).sort((x,y) => (y.dias - x.dias) || (y.tarifa - x.tarifa));
+  todos.forEach(g => { g.total = invR2(g.importe * g.nombres.length); });
+  const gruposCompletos = todos.filter(g => g.lleno), gruposFalta = todos.filter(g => !g.lleno);
+  const suma = l => invR2(l.reduce((s,g) => s + g.total, 0));
+  const bruto      = suma(todos);
+  const tarifaProm = ags.length ? invR2(ags.reduce((s,a) => s + tarAg(a.nombre), 0) / ags.length) : tarifa;
+  const valorDia   = invR2(diasMes > 0 ? tarifaProm / diasMes : 0);
+  const ausencias  = (descDias !== undefined && descDias !== null) ? invR2(Number(descDias) || 0) : 0;
+  const descuento  = invR2(valorDia * ausencias);
+  const cargos = invCargos(data.cargos);
+  const totalCargos = invR2(cargos.reduce((s,c) => s + c.total, 0));
+  return { soloDias: true, valorDia, mediaQ: invR2(tarifa / 2), tarifaProm,
+           d1: calcDiasHabilesUSA(data.anio, data.mes, 1), d2: calcDiasHabilesUSA(data.anio, data.mes, 2),
+           nCompletos: ags.length, nombresCompletos: ags.map(a => a.nombre),
+           gruposCompletos, porFalta: gruposFalta.length > 0, gruposFalta, totalFalta: suma(gruposFalta),
+           bruto, ausencias, descuento, grupos: [], totalParciales: 0, porAgente,
+           cargos, totalCargos, monto: invR2(bruto - descuento + totalCargos) };
+}
+
 function calcInvCobro(data, lineaOv, descDias){
+  if(invSoloDias(data.anio, data.mes)) return calcInvCobroDias(data, descDias);
   const tarifa   = Number(data.tarifa)  || 0;
   const diasMes  = Number(data.diasMes) || 0;
   const d1 = calcDiasHabilesUSA(data.anio, data.mes, 1);
@@ -10157,7 +10201,9 @@ function calcInvDescuento(data){
     // Con el descuento repartido en la linea de cada ausente ya no hay nada
     // que descontar aparte: la linea de descuento sobraria y haria sumar dos
     // veces lo mismo.
-    aplica: !c.porFalta && c.nCompletos > 0 && c.ausencias > 0.005,
+    // (desde dic 2026 el descuento escrito a mano es aparte y siempre se imprime)
+    soloDias: c.soloDias === true,
+    aplica: (c.soloDias || !c.porFalta) && c.nCompletos > 0 && c.ausencias > 0.005,
     // Si alguien trabajo mas dias que los habiles del mes el "descuento" sale
     // negativo. Se marca aparte para que el invoice lo imprima como dias extra
     // y la suma del detalle siga cuadrando con el total.
@@ -10727,7 +10773,7 @@ function renderInvAccountInline(mkid, cu, diasMes, alwaysOpen){
                 una baja larga se parece en los datos a una incorporacion y solo
                 Carlos sabe cual de las dos fue. Se ve siempre, para que no haya
                 que adivinar que decidio la app. */''}
-          ${(()=>{
+          ${invSoloDias(data.anio, data.mes) ? '' : (()=>{
             const auto = clasificarAgenteInv({ ...a, nombre:a.nombre }, null);
             const autoTxt = auto.clase === 'mes' ? 'mes completo'
                           : auto.q === 1 ? '1ª quincena' : '2ª quincena';
@@ -11638,7 +11684,10 @@ function iv2DescAmount(d){if(d.descDias==null)return 0;const vd=d.diasMes>0?d.ta
 function iv2DesgloseHTML(d){
   const carT=iv2CargosTotal(d);const desc=iv2DescAmount(d);
   const agPort=Math.round((d.monto-carT+desc)*100)/100;
-  let h=`<div class="iv2-drow"><span>${d.numAgentes} agente${d.numAgentes!==1?'s':''} · días × tarifa</span><span class="iv2-mono">${iv2Money(agPort)}</span></div>`;
+  const _c=calcInvDescuento(d);
+  let h='';
+  if(_c&&_c.soloDias)_c.gruposCompletos.concat(_c.gruposFalta).forEach(g=>{const n=g.nombres.length;h+=`<div class="iv2-drow"><span>${n} agente${n!==1?'s':''} · ${fmtDias(g.lleno?d.diasMes:g.dias)} de ${fmtDias(d.diasMes)} días × ${iv2Money(g.tarifa)}</span><span class="iv2-mono">${iv2Money(g.total)}</span></div>`;});
+  else h=`<div class="iv2-drow"><span>${d.numAgentes} agente${d.numAgentes!==1?'s':''} · días × tarifa</span><span class="iv2-mono">${iv2Money(agPort)}</span></div>`;
   (d.cargos||[]).forEach(c=>{const t=(iv2Num(c.c)||1)*(iv2Num(c.p)||0);if(c.t||t)h+=`<div class="iv2-drow"><span>${(c.t||'Cargo')}${(iv2Num(c.c)>1)?' × '+c.c:''}</span><span class="iv2-mono">${iv2Money(t)}</span></div>`;});
   if(desc>0.005)h+=`<div class="iv2-drow"><span style="color:var(--danger)">Descuento · ${d.descDias} día(s) no trab.</span><span class="iv2-mono" style="color:var(--danger)">−${iv2Money(desc)}</span></div>`;
   h+=`<div class="iv2-total"><span>Total del invoice${d.enProceso&&!d.cerrado?' (provisional)':''}</span><span class="iv2-mono" id="iv2-total">${iv2Money(d.monto)}</span></div>`;
