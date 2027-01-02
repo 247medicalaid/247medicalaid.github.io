@@ -941,6 +941,12 @@
     cursor: not-allowed;
     border-color: transparent !important;
   }
+  /* (2 ene 2027) La quincena cerrada bloquea los dias de la NOMINA, no los del
+     invoice: el invoice tiene su propio candado (Cerrar / Reabrir), y ahi los
+     campos bloqueados llevan disabled. */
+  body.periodo-locked #page-invoicesnew input[type="number"]:not(:disabled) {
+    pointer-events: auto; opacity: 1; cursor: text;
+  }
   /* Re-enable inputs inside invoice panel and all modals */
   body.periodo-locked .inv-acc-expanded input,
   body.periodo-locked .inv-acc-expanded select,
@@ -11679,7 +11685,7 @@ function iv2OpenDetail(idx,focusCobro){
   iv2RenderDetail();
 }
 function iv2CargosTotal(d){return (d.cargos||[]).reduce((s,c)=>s+(iv2Num(c.c)||1)*(iv2Num(c.p)||0),0);}
-function iv2DescAmount(d){if(d.descDias==null)return 0;const vd=d.diasMes>0?d.tarifa/d.diasMes:0;return Math.round(vd*iv2Num(d.descDias)*100)/100;}
+function iv2DescAmount(d){if(d.descDias==null)return 0;const _s=calcInvDescuento(d);if(_s&&_s.soloDias)return _s.descuento;const vd=d.diasMes>0?d.tarifa/d.diasMes:0;return Math.round(vd*iv2Num(d.descDias)*100)/100;}
 
 function iv2DesgloseHTML(d){
   const carT=iv2CargosTotal(d);const desc=iv2DescAmount(d);
